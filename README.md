@@ -1,64 +1,74 @@
 # Unitree G1 Rough terrain reproduction
 
-This example trains `Mjlab-Velocity-Rough-Unitree-G1` with PPO and the
-upstream G1 Rough terrain curriculum. The policy receives a 187-value
-ray-cast height scan along with the standard proprioceptive observations.
-The tuned recipe targets forward walking at **0.6 m/s** along the heading
-at the start of each episode.
+This mjlab plugin registers `Mjlab-Velocity-Rough-Unitree-G1-Repro`, a
+single Unitree G1 locomotion task. Its PPO policy uses a 187-value
+ray-cast height scan alongside proprioception. The final stage trains
+forward walking at 0.6 m/s along the robot's heading at episode reset.
 
-## Train from scratch
+## Install and train
 
-The reference runs used Linux, one NVIDIA RTX 5090, 4,096 environments,
-training seed 42, CPython 3.13.15, and mjlab commit
-[`033ae22a2`](https://github.com/mujocolab/mjlab/tree/033ae22a2c7a30a25a6fa77b16c113ed88dd1b55).
-The upstream lockfile selects MuJoCo and MuJoCo Warp 3.11.0, Warp 1.14.0,
-RSL-RL 5.5.1, and PyTorch 2.14.0 with CUDA 13.0.
-
-Clone this repository and choose an available GPU index and a new working
-directory. The commands use `uv` and a CUDA 13-compatible driver.
+Use Linux x86-64, `uv`, and one NVIDIA GPU with a CUDA 13-compatible
+driver. The reference run used an RTX 5090. The lockfile pins Python
+packages to the reference versions, including mjlab commit
+[`033ae22a2`](https://github.com/mujocolab/mjlab/tree/033ae22a2c7a30a25a6fa77b16c113ed88dd1b55),
+MuJoCo and MuJoCo Warp 3.11.0, Warp 1.14.0, RSL-RL 5.5.1, and PyTorch
+2.14.0 with CUDA 13.0. `.python-version` selects CPython 3.13.15.
 
 ```bash
 git clone https://github.com/LeeLeno/mjlab-g1-rough-repro.git
 cd mjlab-g1-rough-repro
-REPRO="$PWD"
-WORK="$HOME/g1-rough-reproduction"
-export CUDA_DEVICE_ORDER=PCI_BUS_ID
-export CUDA_VISIBLE_DEVICES=0
-mkdir -p "$WORK"
-git clone https://github.com/mujocolab/mjlab.git "$WORK/mjlab"
-git -C "$WORK/mjlab" checkout --detach 033ae22a2c7a30a25a6fa77b16c113ed88dd1b55
-cd "$WORK/mjlab"
-uv sync --locked --no-dev --extra cu130 --python 3.13.15
-uv run --no-sync python "$REPRO/train.py" "$WORK/tuned"
-uv run --no-sync python "$REPRO/evaluate.py" \
-  "$WORK/tuned/model_2249.pt" "$WORK/tuned/evaluation.json"
+uv sync --locked
+uv run --locked list-envs --keyword G1-Repro
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0 uv run --locked train Mjlab-Velocity-Rough-Unitree-G1-Repro
 ```
 
-Use `train.py "$WORK/smoke" --smoke` for a quick check of imports, GPU
-execution, and checkpoint hand-off. The smoke run uses 32 environments and
-two updates per stage.
+The package registers its task through mjlab's `mjlab.tasks` entry point.
+Task registration, environment and PPO defaults, and checkpoint hand-offs
+live in `src/mjlab_g1_rough_repro/`. The task reuses mjlab's G1 robot,
+terrain generator and ray-cast sensor.
 
-| Stage | PPO updates | Checkpoint used next | Training configuration |
+The native `train` command uses 4,096 environments and seed 42 by default.
+It runs the three stages in order and resumes the complete PPO checkpoint
+at each hand-off, including optimizer state and iteration count.
+
+| Stage | PPO updates | Output | Training configuration |
 | --- | ---: | --- | --- |
-| Contact termination | 1,500 | `model_1499.pt` | Keep the upstream commands. End the episode on hip or pelvis contact with terrain above 10 N. |
-| Fixed body-frame speed | 252 | `model_1750.pt` | Resume the contact-stage checkpoint. Set forward speed to +0.6 m/s, lateral speed and yaw rate to zero, disable the velocity-command curriculum, and increase the linear tracking reward weight from 2 to 4. |
-| World-frame speed and heading | 500 | `model_2249.pt` | Resume the fixed-speed checkpoint. Keep the velocity target aligned with the startup heading in world coordinates. Apply yaw-rate feedback with gain 1 and a limit of ±0.6 rad/s. |
+| Contact termination | 1,500 | `model_1499.pt` | Keep the upstream commands. End an episode when a hip or the pelvis contacts terrain above 10 N. |
+| Fixed body-frame speed | 252 | `fixed/model_1750.pt` | Command +0.6 m/s forward, with zero lateral speed and yaw rate. Disable the velocity-command curriculum and raise the linear tracking reward weight from 2 to 4. |
+| World-frame speed and heading | 500 | `world/model_2249.pt` | Track the initial heading in world coordinates. Use yaw-rate feedback with gain 1 and a limit of ±0.6 rad/s. |
 
-The stage hand-off uses the upstream full training checkpoint, including
-the optimizer and iteration counter. The fixed-speed reference run
-continued past update 1,750 during exploration. This recipe stops that stage
-at its selected checkpoint. Each stage has a separate TensorBoard directory
-under `"$WORK/tuned"`.
+The terminal prints the final checkpoint path. By default it is
+`logs/rsl_rl/g1_rough_repro/<timestamp>_contact/world/model_2249.pt`. Each
+stage writes its own configuration and TensorBoard events. Run
+`uv run --locked tensorboard --logdir logs/rsl_rl/g1_rough_repro` to view
+all three stages.
 
-To repeat the final 500 updates from an existing fixed-speed stage checkpoint,
-pass that checkpoint to the world-frame stage explicitly.
+### Quick check and playback
+
+Run two PPO updates per stage on 32 environments to exercise the native
+entry point and both checkpoint transfers.
 
 ```bash
-uv run --no-sync python "$REPRO/train.py" "$WORK/world-replay" \
-  --stage world --checkpoint /path/to/model_1750.pt
-CHECKPOINT=$(find "$WORK/world-replay" -name model_2249.pt -type f)
-uv run --no-sync python "$REPRO/evaluate.py" "$CHECKPOINT" \
-  "$WORK/world-replay/evaluation.json"
+CUDA_VISIBLE_DEVICES=0 uv run --locked train Mjlab-Velocity-Rough-Unitree-G1-Repro \
+  --log-root logs/smoke --env.scene.num-envs 32 \
+  --agent.max-iterations 2 --agent.fixed-iterations 2 \
+  --agent.world-iterations 2 --agent.save-interval 1
+```
+
+Set `CHECKPOINT` to the final checkpoint path printed by training.
+`play` uses one environment and the final stage's world-frame command.
+
+```bash
+uv run --locked play Mjlab-Velocity-Rough-Unitree-G1-Repro --checkpoint-file "$CHECKPOINT"
+uv run --locked g1-rough-eval "$CHECKPOINT" evaluation.json
+```
+
+You can replay only the last 500 updates with a full fixed-stage checkpoint.
+Use a fresh output directory.
+
+```bash
+CUDA_VISIBLE_DEVICES=0 uv run --locked python -m mjlab_g1_rough_repro.training \
+  world /path/to/model_1750.pt logs/world-replay
 ```
 
 ## Check slope walking
@@ -79,7 +89,7 @@ The from-scratch run completed all three stages and saved `model_2249.pt`.
 All 96 trials survived. Mean forward progress was 2.64 m on flat ground,
 2.49 m on the pyramid slope, and 2.70 m on the inverted slope.
 
-Rerunning the evaluation script on the original tuned and default checkpoints
+Rerunning `g1-rough-eval` on the original tuned and default checkpoints
 gave **83/96** and **21/96**, respectively. These results cover one training
 seed. The benchmark uses the upstream evaluation terminations. The tuned runs
 use world-frame velocity and heading feedback. The default run uses a body-frame
@@ -89,20 +99,20 @@ progress.
 
 ## Recreate the 30,000-update upstream control
 
-The default 30k comparison used mjlab commit
-[`447b0edb`](https://github.com/mujocolab/mjlab/tree/447b0edb93844cc6ea25ff1a0aab8dd8ee173730)
-and its own lockfile with MuJoCo Warp 4.0.1. The upstream command trains
-the default task with 4,096 environments from seed 42.
+The 30k comparison used the upstream task `Mjlab-Velocity-Rough-Unitree-G1`
+at mjlab commit [`447b0edb`](https://github.com/mujocolab/mjlab/tree/447b0edb93844cc6ea25ff1a0aab8dd8ee173730),
+with MuJoCo Warp 4.0.1, 4,096 environments and seed 42. Run this control
+in a separate checkout with its own lockfile.
 
 ```bash
-git -C "$WORK/mjlab" worktree add --detach "$WORK/mjlab-default" \
-  447b0edb93844cc6ea25ff1a0aab8dd8ee173730
-cd "$WORK/mjlab-default"
+git clone https://github.com/mujocolab/mjlab.git mjlab-default
+git -C mjlab-default checkout --detach 447b0edb93844cc6ea25ff1a0aab8dd8ee173730
+cd mjlab-default
 uv sync --locked --no-dev --extra cu130 --python 3.13.15
-uv run --no-sync train Mjlab-Velocity-Rough-Unitree-G1 \
+CUDA_VISIBLE_DEVICES=0 uv run --locked train Mjlab-Velocity-Rough-Unitree-G1 \
   --env.scene.num-envs 4096 --agent.seed 42 --agent.max-iterations 30000 \
-  --agent.logger tensorboard --agent.save-interval 500 --log-root "$WORK/default"
-CHECKPOINT=$(find "$WORK/default" -name model_29999.pt -type f)
-uv run --no-sync python "$REPRO/evaluate.py" "$CHECKPOINT" \
-  "$WORK/default/evaluation.json" --command-frame body
+  --agent.logger tensorboard --agent.save-interval 500
 ```
+
+From this plugin repository, pass the upstream `model_29999.pt` to
+`uv run --locked g1-rough-eval "$CHECKPOINT" baseline.json --command-frame body`.
