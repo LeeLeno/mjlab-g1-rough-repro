@@ -5,7 +5,21 @@ single Unitree G1 locomotion task. Its PPO policy uses a 187-value
 ray-cast height scan alongside proprioception. The final stage trains
 forward walking at 0.6 m/s along the robot's heading at episode reset.
 
-## Install and train
+## 克隆后用 mjlab 原生命令启动
+
+需要 `uv`、Linux x86-64 和一张驱动支持 CUDA 13 的 NVIDIA 显卡。依次执行以下命令即可安装依赖、确认任务已注册并启动默认训练。
+
+```bash
+git clone https://github.com/LeeLeno/mjlab-g1-rough-repro.git
+cd mjlab-g1-rough-repro
+uv sync --locked
+uv run --locked list-envs --keyword G1-Repro
+CUDA_VISIBLE_DEVICES=0 uv run --locked train Mjlab-Velocity-Rough-Unitree-G1-Repro
+```
+
+将 `CUDA_VISIBLE_DEVICES=0` 中的 `0` 改为可用的 GPU 编号。训练会自动完成三个阶段，并在终端打印最终权重 `model_2249.pt` 的路径。
+
+### Reference environment and training stages
 
 Use Linux x86-64, `uv`, and one NVIDIA GPU with a CUDA 13-compatible
 driver. The reference run used an RTX 5090. The lockfile pins Python
@@ -13,14 +27,6 @@ packages to the reference versions, including mjlab commit
 [`033ae22a2`](https://github.com/mujocolab/mjlab/tree/033ae22a2c7a30a25a6fa77b16c113ed88dd1b55),
 MuJoCo and MuJoCo Warp 3.11.0, Warp 1.14.0, RSL-RL 5.5.1, and PyTorch
 2.14.0 with CUDA 13.0. `.python-version` selects CPython 3.13.15.
-
-```bash
-git clone https://github.com/LeeLeno/mjlab-g1-rough-repro.git
-cd mjlab-g1-rough-repro
-uv sync --locked
-uv run --locked list-envs --keyword G1-Repro
-CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0 uv run --locked train Mjlab-Velocity-Rough-Unitree-G1-Repro
-```
 
 The package registers its task through mjlab's `mjlab.tasks` entry point.
 Task registration, environment and PPO defaults, and checkpoint hand-offs
