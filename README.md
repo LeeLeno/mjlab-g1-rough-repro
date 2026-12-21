@@ -19,6 +19,8 @@ CUDA_VISIBLE_DEVICES=0 uv run --locked train Mjlab-Velocity-Rough-Unitree-G1-Rep
 
 将 `CUDA_VISIBLE_DEVICES=0` 中的 `0` 改为可用的 GPU 编号。训练会自动完成三个阶段，并在终端打印最终权重 `model_2249.pt` 的路径。
 
+全量复现的曲线、用时和设备见 [训练记录](results/README.md)。
+
 ### Reference environment and training stages
 
 Use Linux x86-64, `uv`, and one NVIDIA GPU with a CUDA 13-compatible
